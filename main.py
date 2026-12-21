@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import os
 import sys
 import zipfile
@@ -23,14 +24,9 @@ TOPICS = [
     ("반도체 사이클", "반도체 업황"),
     ("유가·지정학", "국제유가 지정학"),
     ("정치·외교·통상·산업", "대통령 외교 통상 산업"),
-    ("AI 산업", "AI 산업"),
-    ("생성형 AI", "생성형 AI"),
-    ("에너지", "에너지 산업"),
-    ("방산", "방산 수주"),
-    ("로봇", "로봇 산업"),
-    ("통신", "통신 5G 6G"),
 ]
-KEYWORDS = ["삼성전자", "AI", "반도체", "증권", "부동산", "금리", "주식", "현대차", "SK하이닉스", "배터리"]
+KEYWORDS = ["삼성전자", "AI", "반도체", "증권", "부동산", "금리", "주식", "현대차", "SK하이닉스", "배터리",
+            "생성형 AI", "에너지", "방산", "로봇"]
 NEWS_PER_TOPIC = 6
 
 # 3. 종목 선정 설정
@@ -40,6 +36,15 @@ WORKERS = 5         # DART 동시 조회 수 (너무 크면 차단될 수 있음
 MARKETS = [("코스피", "STK"), ("코스닥", "KSQ")]
 LISTING_URL = "https://raw.githubusercontent.com/FinanceData/fdr_krx_data_cache/refs/heads/master/data/listing/krx/{}.csv"
 DART_URL = "https://opendart.fss.or.kr/api/"
+
+# 4. 재무 데이터 저장 파일: 한 번 조회한 회사는 90일 동안 다시 묻지 않음
+CACHE_FILE = "fcf_cache.json"
+CACHE_DAYS = 90
+try:
+    with open(CACHE_FILE, encoding="utf-8") as f:
+        CACHE = json.load(f)
+except (OSError, ValueError):
+    CACHE = {}
 
 CANDIDATE_MODELS = [
     "gemini-3.8-flash",
@@ -69,9 +74,12 @@ def fetch_headlines(query: str) -> list:
 def collect_news() -> str:
     seen, blocks, total = set(), [], 0
     groups = [("주제", TOPICS), ("키워드", [(k, k) for k in KEYWORDS])]
+    queries = [query for _, items in groups for _, query in items]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        fetched = dict(zip(queries, pool.map(fetch_headlines, queries)))
     for group, items in groups:
         for name, query in items:
-            titles = [t for t in fetch_headlines(query) if t not in seen]
+            titles = [t for t in fetched[query] if t not in seen]
             seen.update(titles)
             total += len(titles)
             print(f"[뉴스] {group} {name}: {len(titles)}건")
@@ -164,23 +172,48 @@ def calc_fcf(rows: list, field: str):
     return ocf - ppe - intangible
 
 
-def analyze(stock: dict, corp_code: str, year: int):
-    """최근 2년 연속 FCF가 플러스인 비금융사만 반환."""
+def save_cache():
+    with open(CACHE_FILE, "w", encoding="utf-8") as f:
+        json.dump(dict(CACHE), f)
+
+
+def get_financials(corp_code: str, year: int):
+    """저장된 값이 있으면 사용하고, 없으면 DART에서 조회. 조회 실패는 저장하지 않음."""
+    key, today = f"{year}:{corp_code}", datetime.date.today().toordinal()
+    hit = CACHE.get(key)
+    if hit and today - hit["d"] < CACHE_DAYS:
+        return hit
+    rows = []
     for fs_div in ("CFS", "OFS"):  # 연결 우선, 없으면 별도
-        rows = dart_json("fnlttSinglAcntAll.json", corp_code=corp_code, bsns_year=year,
-                         reprt_code="11011", fs_div=fs_div).get("list", [])
+        data = dart_json("fnlttSinglAcntAll.json", corp_code=corp_code, bsns_year=year,
+                         reprt_code="11011", fs_div=fs_div)
+        if data.get("status") not in ("000", "013"):  # 013 = 데이터 없음
+            return None
+        rows = data.get("list", [])
         if rows:
             break
-    if not rows or rows[0].get("currency", "KRW") != "KRW":
+    entry = {"d": today, "now": None, "prev": None, "induty": ""}
+    if rows and rows[0].get("currency", "KRW") == "KRW":
+        entry["now"] = calc_fcf(rows, "thstrm_amount")
+        entry["prev"] = calc_fcf(rows, "frmtrm_amount")
+    if (entry["now"] or 0) > 0 and (entry["prev"] or 0) > 0:
+        info = dart_json("company.json", corp_code=corp_code)
+        if info.get("status") != "000":
+            return None
+        entry["induty"] = info.get("induty_code", "")
+    CACHE[key] = entry
+    return entry
+
+
+def analyze(stock: dict, corp_code: str, year: int):
+    """최근 2년 연속 FCF가 플러스인 비금융사만 반환."""
+    fin = get_financials(corp_code, year)
+    if not fin or (fin["now"] or 0) <= 0 or (fin["prev"] or 0) <= 0:
         return None
-    now_fcf, prev_fcf = calc_fcf(rows, "thstrm_amount"), calc_fcf(rows, "frmtrm_amount")
-    if now_fcf is None or prev_fcf is None or now_fcf <= 0 or prev_fcf <= 0:
-        return None
-    induty = dart_json("company.json", corp_code=corp_code).get("induty_code", "")
-    if induty[:2] in ("64", "65", "66"):  # 금융·보험·지주사는 FCF 비교가 부적절
+    if fin["induty"][:2] in ("64", "65", "66"):  # 금융·보험·지주사는 FCF 비교가 부적절
         return None
     cap = int(float(stock["Marcap"]))
-    return {"name": stock["Name"], "code": stock["Code"], "fcf": now_fcf, "yield": now_fcf / cap * 100}
+    return {"name": stock["Name"], "code": stock["Code"], "fcf": fin["now"], "yield": fin["now"] / cap * 100}
 
 
 def pick_stocks() -> str:
@@ -203,6 +236,8 @@ def pick_stocks() -> str:
                     found.append(r)
                 if n % 25 == 0:
                     print(f"[진행] {label} {n}/{len(targets)}", flush=True)
+                    save_cache()
+        save_cache()
         found.sort(key=lambda r: r["yield"], reverse=True)
         print(f"[종목] {label}: 조건 통과 {len(found)}개")
         lines = [f"{i}♡ {r['name']}({r['code']}) FCF {r['fcf'] / 1e8:,.0f}억 / 수익률 {r['yield']:.1f}%"
@@ -242,17 +277,17 @@ DISCLAIMER = ("⚠️ 투자 유의사항: 본 내용은 뉴스와 과거 재무
 def generate_briefing(prompt: str):
     client = genai.Client(api_key=GEMINI_API_KEY)
     for model_name in CANDIDATE_MODELS:
-        for attempt in range(1, 4):
+        for attempt in range(1, 3):
             try:
                 response = client.models.generate_content(model=model_name, contents=prompt)
                 if response.text:
                     print(f"[{model_name}] 생성 성공 ({len(response.text)}자)")
                     return response.text
-                print(f"[{model_name}] 시도 {attempt}/3: 빈 응답")
+                print(f"[{model_name}] 시도 {attempt}/2: 빈 응답")
             except Exception as e:
-                print(f"[{model_name}] 시도 {attempt}/3 실패: {e}")
-            if attempt < 3:
-                time.sleep(5)
+                print(f"[{model_name}] 시도 {attempt}/2 실패: {e}")
+            if attempt < 2:
+                time.sleep(3)
     return None
 
 
