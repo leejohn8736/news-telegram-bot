@@ -3,6 +3,7 @@ import io
 import os
 import sys
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 import time
 import datetime
 import xml.etree.ElementTree as ET
@@ -35,6 +36,7 @@ NEWS_PER_TOPIC = 6
 # 3. 종목 선정 설정
 PICKS = 15          # 시장별 보고 종목 수
 UNIVERSE = 200      # 시장별 시가총액 상위 몇 개를 검사할지
+WORKERS = 5         # DART 동시 조회 수 (너무 크면 차단될 수 있음)
 MARKETS = [("코스피", "STK"), ("코스닥", "KSQ")]
 LISTING_URL = "https://raw.githubusercontent.com/FinanceData/fdr_krx_data_cache/refs/heads/master/data/listing/krx/{}.csv"
 DART_URL = "https://opendart.fss.or.kr/api/"
@@ -193,7 +195,14 @@ def pick_stocks() -> str:
                   if s["MarketId"] == market_id and s["Code"].endswith("0")  # 우선주 제외
                   and "스팩" not in s["Name"] and s["Code"] in corp_codes]
         stocks.sort(key=lambda s: float(s["Marcap"] or 0), reverse=True)
-        found = [r for s in stocks[:UNIVERSE] if (r := analyze(s, corp_codes[s["Code"]], year))]
+        targets, found = stocks[:UNIVERSE], []
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            results = pool.map(lambda s: analyze(s, corp_codes[s["Code"]], year), targets)
+            for n, r in enumerate(results, 1):
+                if r:
+                    found.append(r)
+                if n % 25 == 0:
+                    print(f"[진행] {label} {n}/{len(targets)}", flush=True)
         found.sort(key=lambda r: r["yield"], reverse=True)
         print(f"[종목] {label}: 조건 통과 {len(found)}개")
         lines = [f"{i}♡ {r['name']}({r['code']}) FCF {r['fcf'] / 1e8:,.0f}억 / 수익률 {r['yield']:.1f}%"
