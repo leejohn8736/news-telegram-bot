@@ -374,13 +374,20 @@ def main():
     date_header = f"{now:%Y년 %m월 %d일 %H시 %M분}({'월화수목금토일'[now.weekday()]})"
 
     news = collect_news()
+    # 1) 브리핑을 먼저 발송
+    briefing = generate_briefing(build_prompt(date_header, news))
+    if briefing:
+        if not send_telegram_message(f"{briefing.strip()}\n\n⏳ 수혜·성장주는 분석 후 이어서 보냅니다.\n\n{DISCLAIMER}"):
+            sys.exit(1)
+    else:
+        print("[오류] 브리핑 생성 실패. 종목 분석은 계속합니다.")
+
+    # 2) 종목은 분석이 끝나는 대로 발송
     candidates, note = screen_stocks()
     picks = format_picks(candidates, pick_beneficiaries(candidates, news), note)
-    briefing = generate_briefing(build_prompt(date_header, news))
-    if not briefing:
-        print("[오류] 모든 모델에서 브리핑 생성이 실패했습니다.")
+    if not send_telegram_message(f"{date_header} — 수혜·성장주\n\n{picks}\n\n{DISCLAIMER}"):
         sys.exit(1)
-    if not send_telegram_message(f"{briefing.strip()}\n\n{picks}\n\n{DISCLAIMER}"):
+    if not briefing:
         sys.exit(1)
     print("✅ 텔레그램 시황 브리핑 전송 완료!")
 
