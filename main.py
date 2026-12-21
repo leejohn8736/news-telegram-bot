@@ -305,20 +305,31 @@ DISCLAIMER = ("⚠️ 투자 유의사항: 본 내용은 뉴스와 과거 재무
 
 
 def generate_briefing(prompt: str):
+    """모델을 번갈아 시도하고, 모두 붐비면 기다렸다가 다시 시도."""
     client = genai.Client(api_key=GEMINI_API_KEY)
-    for model_name in CANDIDATE_MODELS:
-        for attempt in range(1, 3):
+    for round_no, wait in enumerate((0, 30, 90), 1):
+        if wait:
+            print(f"{wait}초 기다린 뒤 다시 시도합니다.", flush=True)
+            time.sleep(wait)
+        for model_name in CANDIDATE_MODELS:
             try:
                 response = client.models.generate_content(model=model_name, contents=prompt)
                 if response.text:
-                    print(f"[{model_name}] 생성 성공 ({len(response.text)}자)")
+                    print(f"[{model_name}] 생성 성공 ({len(response.text)}자)", flush=True)
                     return response.text
-                print(f"[{model_name}] 시도 {attempt}/2: 빈 응답")
+                print(f"[{model_name}] {round_no}회차: 빈 응답", flush=True)
             except Exception as e:
-                print(f"[{model_name}] 시도 {attempt}/2 실패: {e}")
-            if attempt < 2:
-                time.sleep(3)
+                print(f"[{model_name}] {round_no}회차 실패: {str(e)[:80]}", flush=True)
     return None
+
+
+def headline_summary(news: str) -> str:
+    """AI를 쓸 수 없을 때 보내는 주제·키워드별 주요 뉴스 제목."""
+    blocks = []
+    for block in news.split("\n\n"):
+        lines = block.split("\n")
+        blocks.append("\n".join(lines[:3]))
+    return "\n\n".join(blocks)
 
 
 def split_message(text: str, max_len: int = 3900) -> list:
@@ -374,21 +385,30 @@ def main():
     date_header = f"{now:%Y년 %m월 %d일 %H시 %M분}({'월화수목금토일'[now.weekday()]})"
 
     news = collect_news()
-    # 1) 브리핑을 먼저 발송
-    briefing = generate_briefing(build_prompt(date_header, news))
-    if briefing:
-        if not send_telegram_message(f"{briefing.strip()}\n\n⏳ 수혜·성장주는 분석 후 이어서 보냅니다.\n\n{DISCLAIMER}"):
-            sys.exit(1)
-    else:
-        print("[오류] 브리핑 생성 실패. 종목 분석은 계속합니다.")
+    # 1) 브리핑을 먼저 발송 (AI 실패 시 뉴스 제목이라도 발송)
+    start = time.time()
+    prompt = build_prompt(date_header, news)
+    briefing = generate_briefing(prompt)
+    first = briefing.strip() if briefing else (
+        f"{date_header} — 주요 뉴스 제목 (AI 서버 혼잡)\n\n{headline_summary(news)}")
+    if not send_telegram_message(f"{first}\n\n⏳ 수혜·성장주는 분석 후 이어서 보냅니다.\n\n{DISCLAIMER}"):
+        sys.exit(1)
+    print(f"[시간] 브리핑 발송까지 {time.time() - start:.0f}초", flush=True)
 
-    # 2) 종목은 분석이 끝나는 대로 발송
+    # 2) 종목 발송
+    start = time.time()
+    print(f"[저장값] 불러온 항목 {len(CACHE)}개", flush=True)
     candidates, note = screen_stocks()
+    print(f"[시간] 재무 조회 {time.time() - start:.0f}초", flush=True)
     picks = format_picks(candidates, pick_beneficiaries(candidates, news), note)
     if not send_telegram_message(f"{date_header} — 수혜·성장주\n\n{picks}\n\n{DISCLAIMER}"):
         sys.exit(1)
+
+    # 3) 처음에 실패한 AI 브리핑은 한 번 더 시도
     if not briefing:
-        sys.exit(1)
+        briefing = generate_briefing(prompt)
+        if briefing and not send_telegram_message(f"{briefing.strip()}\n\n{DISCLAIMER}"):
+            sys.exit(1)
     print("✅ 텔레그램 시황 브리핑 전송 완료!")
 
 
