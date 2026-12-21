@@ -284,8 +284,16 @@ def send_telegram_message(text: str) -> bool:
 
 
 def main():
-    if not all([GEMINI_API_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, DART_API_KEY]):
-        print("[오류] GitHub Secrets 값이 비어있습니다.")
+    required = {
+        "GEMINI_API_KEY": GEMINI_API_KEY,
+        "DART_API_KEY": DART_API_KEY,
+        "TELEGRAM_BOT_TOKEN": TELEGRAM_BOT_TOKEN,
+        "TELEGRAM_CHAT_ID": TELEGRAM_CHAT_ID,
+    }
+    missing = [name for name, value in required.items() if not value]
+    if missing:
+        print(f"[오류] 비어있는 값: {', '.join(missing)}")
+        print("GitHub Secrets 등록 이름과 run.yml의 env 항목을 확인하세요.")
         sys.exit(1)
 
     now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
