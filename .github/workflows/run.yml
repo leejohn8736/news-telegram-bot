@@ -23,6 +23,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests google-genai
 
+      - name: Restore FCF Cache
+        uses: actions/cache/restore@v4
+        with:
+          path: fcf_cache.json
+          key: fcf-${{ github.run_id }}
+          restore-keys: fcf-
+
       - name: Run Script & Send Telegram
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -30,3 +37,10 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python main.py
+
+      - name: Save FCF Cache
+        if: always() && hashFiles('fcf_cache.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: fcf_cache.json
+          key: fcf-${{ github.run_id }}-${{ github.run_attempt }}
