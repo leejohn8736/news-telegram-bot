@@ -35,6 +35,7 @@ PICKS = 19          # 시장별 보고 종목 수
 UNIVERSE = 300      # 시장별 시가총액 상위 몇 개를 검사할지
 WORKERS = 5         # DART 동시 조회 수 (너무 크면 차단될 수 있음)
 MARKETS = [("코스피", "STK"), ("코스닥", "KSQ")]
+HEARTS = {"코스피": "❤️", "코스닥": "💙"}  # 시장별 하트 색
 LISTING_URL = "https://raw.githubusercontent.com/FinanceData/fdr_krx_data_cache/refs/heads/master/data/listing/krx/{}.csv"
 DART_URL = "https://opendart.fss.or.kr/api/"
 
@@ -272,7 +273,7 @@ def format_picks(candidates: dict, reasons: dict, note: str) -> str:
         by_code = {r["code"]: r for r in rows}
         chosen = [by_code[c] for c in reasons if c in by_code][:PICKS]  # 후보에 없는 코드는 버림
         chosen += [r for r in rows if r not in chosen][:PICKS - len(chosen)]
-        lines = [f"{i}❤️ {r['name']}({r['code']}) {reasons.get(r['code'], '실적 성장주(뉴스 연관 미확인)')}\n"
+        lines = [f"{i}{HEARTS[label]} {r['name']}({r['code']}) {reasons.get(r['code'], '실적 성장주(뉴스 연관 미확인)')}\n"
                  f"    영업이익 {r['op'] / 1e8:,.0f}억 ({r['op_g']:+.0f}%) · 매출 {r['sales_g']:+.0f}%"
                  for i, r in enumerate(chosen, 1)]
         blocks.append(f"📈 {label} 수혜·성장주 {len(lines)}종목\n" + ("\n".join(lines) or "조건 충족 종목 없음"))
