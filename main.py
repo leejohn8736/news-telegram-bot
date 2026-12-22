@@ -272,7 +272,7 @@ def format_picks(candidates: dict, reasons: dict, note: str) -> str:
         by_code = {r["code"]: r for r in rows}
         chosen = [by_code[c] for c in reasons if c in by_code][:PICKS]  # 후보에 없는 코드는 버림
         chosen += [r for r in rows if r not in chosen][:PICKS - len(chosen)]
-        lines = [f"{i}♡ {r['name']}({r['code']}) {reasons.get(r['code'], '실적 성장주(뉴스 연관 미확인)')}\n"
+        lines = [f"{i}❤️ {r['name']}({r['code']}) {reasons.get(r['code'], '실적 성장주(뉴스 연관 미확인)')}\n"
                  f"    영업이익 {r['op'] / 1e8:,.0f}억 ({r['op_g']:+.0f}%) · 매출 {r['sales_g']:+.0f}%"
                  for i, r in enumerate(chosen, 1)]
         blocks.append(f"📈 {label} 수혜·성장주 {len(lines)}종목\n" + ("\n".join(lines) or "조건 충족 종목 없음"))
